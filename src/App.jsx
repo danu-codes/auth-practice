@@ -7,10 +7,15 @@ export default function App() {
   const [session, setSession] = useState(null);
   const [profile, setProfile] = useState(null);
   const [isSignUp, setIsSignUp] = useState(false);
+  const [isForgotPassword, setIsForgotPassword] = useState(false);
+  const [isRecoveryMode, setIsRecoveryMode] = useState(false);
+
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+
   const [captchaToken, setCaptchaToken] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -24,8 +29,14 @@ export default function App() {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
       setSession(session);
+      if (event === 'PASSWORD_RECOVERY') {
+        setIsRecoveryMode(true);
+        setIsForgotPassword(false);
+        setErrorMsg('');
+        setInfoMsg('');
+      }
     });
 
     return () => subscription.unsubscribe();
@@ -53,14 +64,75 @@ export default function App() {
     fetchProfile();
   }, [session]);
 
-  const switchMode = (signUpMode) => {
-    if (isSignUp === signUpMode) return;
-    setIsSignUp(signUpMode);
+  const resetFormState = () => {
     setShowPassword(false);
     setErrorMsg('');
     setInfoMsg('');
     turnstileRef.current?.reset();
     setCaptchaToken('');
+  };
+
+  const switchMode = (signUpMode) => {
+    if (isSignUp === signUpMode && !isForgotPassword) return;
+    setIsSignUp(signUpMode);
+    setIsForgotPassword(false);
+    resetFormState();
+  };
+
+  const openForgotPassword = () => {
+    setIsForgotPassword(true);
+    resetFormState();
+  };
+
+  // Send Password Reset Email (Protected by Cloudflare Turnstile)
+  const handleForgotPassword = async (e) => {
+    e.preventDefault();
+    if (!captchaToken) {
+      setErrorMsg('Please complete the human verification check first.');
+      return;
+    }
+
+    setLoading(true);
+    setErrorMsg('');
+    setInfoMsg('');
+
+    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo: window.location.origin,
+      captchaToken,
+    });
+
+    if (error) {
+      setErrorMsg(error.message);
+    } else {
+      setInfoMsg(
+        'Password reset link sent! Check your email inbox and click the link to set a new password.'
+      );
+    }
+
+    turnstileRef.current?.reset();
+    setCaptchaToken('');
+    setLoading(false);
+  };
+
+  // Save New Password after clicking recovery email link
+  const handleUpdatePassword = async (e) => {
+    e.preventDefault();
+    setLoading(true);
+    setErrorMsg('');
+
+    const { error } = await supabase.auth.updateUser({
+      password: newPassword,
+    });
+
+    if (error) {
+      setErrorMsg(error.message);
+    } else {
+      setIsRecoveryMode(false);
+      setNewPassword('');
+      setShowPassword(false);
+    }
+
+    setLoading(false);
   };
 
   // Email + Password Sign In or Sign Up (Protected by Cloudflare Turnstile)
@@ -142,9 +214,76 @@ export default function App() {
   const handleLogout = async () => {
     await supabase.auth.signOut();
     setProfile(null);
+    setIsRecoveryMode(false);
     setShowPassword(false);
     setCaptchaToken('');
   };
+
+  const renderEyeIcon = () =>
+    showPassword ? (
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
+        <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
+        <line x1="1" y1="1" x2="23" y2="23" />
+      </svg>
+    ) : (
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+        <circle cx="12" cy="12" r="3" />
+      </svg>
+    );
+
+  // ==================== PASSWORD RECOVERY VIEW ====================
+  if (isRecoveryMode && session) {
+    return (
+      <div className="app-container">
+        <div className="auth-card">
+          <div className="card-header">
+            <h1>Set New Password</h1>
+            <p>Enter a new password for {session.user.email}</p>
+          </div>
+
+          {errorMsg && <div className="status-banner status-error">{errorMsg}</div>}
+
+          <form onSubmit={handleUpdatePassword}>
+            <div className="form-group">
+              <label htmlFor="new-password">New Password</label>
+              <div className="password-wrapper">
+                <input
+                  id="new-password"
+                  type={showPassword ? 'text' : 'password'}
+                  placeholder="Minimum 6 characters"
+                  minLength={6}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  required
+                />
+                <button
+                  id="toggle-new-password-btn"
+                  type="button"
+                  className="password-toggle-btn"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  aria-pressed={showPassword}
+                >
+                  {renderEyeIcon()}
+                </button>
+              </div>
+            </div>
+
+            <button
+              id="update-password-btn"
+              type="submit"
+              className="btn btn-primary"
+              disabled={loading}
+            >
+              {loading ? 'Updating Password...' : 'Save New Password'}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
 
   // ==================== HOME PAGE VIEW ====================
   if (session) {
@@ -177,6 +316,65 @@ export default function App() {
 
           <button id="logout-btn" className="btn btn-logout" onClick={handleLogout}>
             Sign Out
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // ==================== FORGOT PASSWORD VIEW ====================
+  if (isForgotPassword) {
+    return (
+      <div className="app-container">
+        <div className="auth-card">
+          <div className="card-header">
+            <h1>Reset Password</h1>
+            <p>Enter your account email to receive a password reset link</p>
+          </div>
+
+          {errorMsg && <div className="status-banner status-error">{errorMsg}</div>}
+          {infoMsg && <div className="status-banner status-info">{infoMsg}</div>}
+
+          <form onSubmit={handleForgotPassword}>
+            <div className="form-group">
+              <label htmlFor="reset-email">Email Address</label>
+              <input
+                id="reset-email"
+                type="email"
+                placeholder="you@example.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+              />
+            </div>
+
+            <div className="turnstile-wrapper">
+              <Turnstile
+                ref={turnstileRef}
+                siteKey={import.meta.env.VITE_TURNSTILE_SITE_KEY}
+                onSuccess={(token) => setCaptchaToken(token)}
+                onExpire={() => setCaptchaToken('')}
+                onError={() => setErrorMsg('Cloudflare verification failed to load.')}
+              />
+            </div>
+
+            <button
+              id="send-reset-btn"
+              type="submit"
+              className="btn btn-primary"
+              disabled={loading || !captchaToken}
+            >
+              {loading ? 'Sending Reset Link...' : 'Send Reset Link'}
+            </button>
+          </form>
+
+          <button
+            id="back-to-signin-btn"
+            type="button"
+            className="link-btn back-link"
+            onClick={() => switchMode(false)}
+          >
+            Back to Sign In
           </button>
         </div>
       </div>
@@ -250,7 +448,19 @@ export default function App() {
           </div>
 
           <div className="form-group">
-            <label htmlFor="password">Password</label>
+            <div className="label-row">
+              <label htmlFor="password">Password</label>
+              {!isSignUp && (
+                <button
+                  id="forgot-password-btn"
+                  type="button"
+                  className="link-btn"
+                  onClick={openForgotPassword}
+                >
+                  Forgot password?
+                </button>
+              )}
+            </div>
             <div className="password-wrapper">
               <input
                 id="password"
@@ -269,18 +479,7 @@ export default function App() {
                 aria-label={showPassword ? 'Hide password' : 'Show password'}
                 aria-pressed={showPassword}
               >
-                {showPassword ? (
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
-                    <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
-                    <line x1="1" y1="1" x2="23" y2="23" />
-                  </svg>
-                ) : (
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-                    <circle cx="12" cy="12" r="3" />
-                  </svg>
-                )}
+                {renderEyeIcon()}
               </button>
             </div>
           </div>
